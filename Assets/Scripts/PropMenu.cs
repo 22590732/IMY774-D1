@@ -23,7 +23,7 @@ using UnityEngine.XR.Interaction.Toolkit.Transformers;
 ///
 /// Shelf items are real prop instances, shrunk to fit and frozen in place (Rigidbody constraints),
 /// so XR Grab Interactable works on them unchanged. While on the shelf they don't collide with
-/// anything (balls, the player, held props) and sit on the "Ignore Raycast" layer so the teleport ray
+/// anything (balls, the player, held props; via Exclude Layers) and sit on the "Ignore Raycast" layer so the teleport ray
 /// passes through them; the grab interactors are given that layer so they can still be picked up.
 /// When one is grabbed it is unfrozen, given its normal size and layers, and fully detached from the
 /// shelf (XRI's Retain Transform Parent is switched off for it, otherwise XRI would put it back under
@@ -117,6 +117,8 @@ public class PropMenu : MonoBehaviour
         public float born;
         public UnityEngine.Events.UnityAction<SelectEnterEventArgs> onGrab;
         public readonly List<(GameObject go, int layer)> layers = new List<(GameObject, int)>();
+        public readonly List<(Collider col, LayerMask exclude)> excludes = new List<(Collider, LayerMask)>();
+        public LayerMask rbExclude;
     }
 
     private Item[] items = new Item[0];
@@ -279,15 +281,21 @@ public class PropMenu : MonoBehaviour
             it.rb.linearVelocity = Vector3.zero;
             it.rb.angularVelocity = Vector3.zero;
             // No collisions while on the shelf: balls spawned next to it, the held prop and the player
-            // pass straight through. Grab and ray queries still see it.
-            it.rb.detectCollisions = false;
+            // pass straight through. Done with Exclude Layers (collisions only) and NOT with
+            // detectCollisions = false, which also hides the object from the grab interactors' queries.
+            it.rbExclude = it.rb.excludeLayers;
+            it.rb.excludeLayers = ~0;
         }
-        if (shelfLayer >= 0)
-            foreach (Collider c in go.GetComponentsInChildren<Collider>(true))
+        foreach (Collider c in go.GetComponentsInChildren<Collider>(true))
+        {
+            it.excludes.Add((c, c.excludeLayers));
+            c.excludeLayers = ~0;
+            if (shelfLayer >= 0)
             {
                 it.layers.Add((c.gameObject, c.gameObject.layer));
                 c.gameObject.layer = shelfLayer;
             }
+        }
         if (it.grab != null)
         {
             it.onGrab = args => Take(it);
@@ -312,8 +320,11 @@ public class PropMenu : MonoBehaviour
         {
             it.rb.constraints = it.constraints;
             it.rb.interpolation = it.interpolation;
-            it.rb.detectCollisions = true;
+            it.rb.excludeLayers = it.rbExclude;
         }
+        foreach ((Collider col, LayerMask exclude) in it.excludes)
+            if (col != null) col.excludeLayers = exclude;
+        it.excludes.Clear();
 
         // Back to the prefab's own layers. If HeldObjectLayer already moved the colliders to its
         // "held" layer, tell it the real layer to restore on release instead.
