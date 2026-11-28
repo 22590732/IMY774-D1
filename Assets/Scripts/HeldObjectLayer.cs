@@ -28,6 +28,23 @@ public class HeldObjectLayer : MonoBehaviour
     private readonly Dictionary<GameObject, int> originalLayers = new Dictionary<GameObject, int>();
     private readonly Dictionary<IXRSelectInteractable, List<GameObject>> held = new Dictionary<IXRSelectInteractable, List<GameObject>>();
 
+    private static HeldObjectLayer instance;
+
+    /// <summary>
+    /// For objects whose layer was changed on purpose just before or while being grabbed (prop menu items
+    /// sit on the held layer while on the shelf). If this object's collider is currently being held,
+    /// the layer it goes back to on release is replaced by <paramref name="layer"/> and true is returned.
+    /// Returns false if it isn't tracked (the caller should set the layer itself).
+    /// </summary>
+    public static bool UpdateOriginalLayer(GameObject go, int layer)
+    {
+        if (instance == null || go == null || !instance.originalLayers.ContainsKey(go)) return false;
+        instance.originalLayers[go] = layer;
+        return true;
+    }
+
+    private void Awake() => instance = this;
+
     private void Start()
     {
         heldLayer = LayerMask.NameToLayer(heldLayerName);
@@ -63,6 +80,7 @@ public class HeldObjectLayer : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (instance == this) instance = null;
         foreach (XRBaseInteractor i in grabbers)
         {
             if (i == null) continue;

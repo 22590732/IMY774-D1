@@ -18,6 +18,7 @@ GameObject:
   - component: {fileID: 2262803475316668951}
   - component: {fileID: 6242900986891971633}
   - component: {fileID: 6129050357660930033}
+  - component: {fileID: 7406375398727673433}
   m_Layer: 0
   m_Name: PingPongBall
   m_TagString: PingPongBall
@@ -293,6 +294,7 @@ MonoBehaviour:
   surfaces: {fileID: 11400000, guid: 84ab97b43579187478450a036a3fcaaa, type: 2}
   fullVolumeSpeed: 5
   minInterval: 0.03
+  maxSimultaneousBounces: 5
 --- !u!82 &2262803475316668951
 AudioSource:
   m_ObjectHideFlags: 0
@@ -419,3 +421,28 @@ MonoBehaviour:
   minMultiplier: 0.2
   minWorldSize: 0.025
   maxMultiplier: 5
+--- !u!114 &7406375398727673433
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4719884592182496424}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 714132c49b4f99e488287682db2e360c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ThrowAssist
+  lookBack: 0.15
+  measureWindow: 0.04
+  velocityScale: 1.15
+  placeFraction: 0.25
+  minThrowSpeed: 0.6
+  maxSpeed: 20
+  spinScale: 0.5
+  snapToCups: 1
+  snapStrength: 0.7
+  snapRadius: 0.25
+  snapRadiusPerMetre: 0.05
+  maxSnapDistance: 8
+  debugLogging: 1

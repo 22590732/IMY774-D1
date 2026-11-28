@@ -8,18 +8,26 @@ using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Haptics;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Interaction.Toolkit.Interactors.Casters;
+using UnityEngine.XR.Interaction.Toolkit.Transformers;
 
 /// <summary>
 /// Prop menu: press B on either controller to open a curved shelf of props in front of you.
 /// Push either thumbstick left or right to scroll. Grab any prop on the shelf (near or with the ray)
 /// to take a full-size copy; the shelf refills that spot and stays open. Press B again to close.
 ///
-/// Teleport is switched off while the menu is open, so the sticks only scroll.
-/// The shelf follows your view lazily, like the tutorial panel used to.
+/// Everything else keeps working while the menu is open: A spawns balls, and pushing a stick forward
+/// still teleports (sideways scrolls the shelf, forward teleports). The shelf follows your view lazily
+/// and jumps along with you after a teleport.
 ///
 /// Shelf items are real prop instances, shrunk to fit and frozen in place (Rigidbody constraints),
-/// so XR Grab Interactable works on them unchanged. When one is grabbed it is unfrozen, unparented
-/// and given its normal size; a fresh one pops in after Refill Delay.
+/// so XR Grab Interactable works on them unchanged. While on the shelf they don't collide with
+/// anything (balls, the player, held props) and sit on the "Ignore Raycast" layer so the teleport ray
+/// passes through them; the grab interactors are given that layer so they can still be picked up.
+/// When one is grabbed it is unfrozen, given its normal size and layers, and fully detached from the
+/// shelf (XRI's Retain Transform Parent is switched off for it, otherwise XRI would put it back under
+/// the shelf when you let go, and it vanished when the menu closed). A fresh one pops in after Refill Delay.
 /// Set up by Tools > Ping Pong > Set Up Prop Menu (UX).
 /// </summary>
 public class PropMenu : MonoBehaviour
@@ -33,9 +41,15 @@ public class PropMenu : MonoBehaviour
     [SerializeField] private string rightToggleBinding = "<XRController>{RightHand}/{SecondaryButton}";
     [SerializeField] private string leftStickBinding = "<XRController>{LeftHand}/{Primary2DAxis}";
     [SerializeField] private string rightStickBinding = "<XRController>{RightHand}/{Primary2DAxis}";
-    [Tooltip("Optional: the XRI input actions. Its teleport actions are switched off while the menu is open.")]
+    [Tooltip("Optional: the XRI input actions. Only used if Block Teleport While Open is on.")]
     [SerializeField] private InputActionAsset inputActions;
     [SerializeField] private string[] teleportActions = { "XRI Left Locomotion/Teleport Mode", "XRI Right Locomotion/Teleport Mode" };
+    [Tooltip("Off (default): you can teleport while the menu is open. On: the old behaviour, teleport is off while it is open.")]
+    [SerializeField] private bool blockTeleportWhileOpen = false;
+    [Tooltip("Shelf items are moved to this layer so the teleport ray ignores them. Empty = leave their layers alone.")]
+    [SerializeField] private string shelfLayerName = "Ignore Raycast";
+    [Tooltip("Ray interactors whose name contains this are treated as teleport rays (they must ignore the shelf layer).")]
+    [SerializeField] private string teleportNameContains = "Teleport";
 
     [Header("Layout")]
     [Tooltip("Distance from your head to the shelf.")]
@@ -59,6 +73,8 @@ public class PropMenu : MonoBehaviour
     [Tooltip("...or move further than this from where it was placed.")]
     [SerializeField] private float followDistance = 0.4f;
     [SerializeField] private float followSpeed = 4f;
+    [Tooltip("If you end up further than this from the shelf (e.g. after a teleport), it jumps straight back in front of you.")]
+    [SerializeField] private float snapDistance = 1.2f;
 
     [Header("Scrolling")]
     [SerializeField] private float stickThreshold = 0.6f;
@@ -100,6 +116,7 @@ public class PropMenu : MonoBehaviour
         public RigidbodyInterpolation interpolation;
         public float born;
         public UnityEngine.Events.UnityAction<SelectEnterEventArgs> onGrab;
+        public readonly List<(GameObject go, int layer)> layers = new List<(GameObject, int)>();
     }
 
     private Item[] items = new Item[0];
@@ -120,6 +137,7 @@ public class PropMenu : MonoBehaviour
     private float nextRepeat;
     private float spin;
     private Transform head;
+    private int shelfLayer = -1;
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -157,6 +175,9 @@ public class PropMenu : MonoBehaviour
             if (hand < 0) leftHaptics = p;
             else if (hand > 0) rightHaptics = p;
         }
+
+        shelfLayer = string.IsNullOrEmpty(shelfLayerName) ? -1 : LayerMask.NameToLayer(shelfLayerName);
+        if (shelfLayer >= 0) SetUpShelfLayer();
 
         ring = new GameObject("Shelf").transform;
         ring.SetParent(transform, false);
@@ -202,7 +223,7 @@ public class PropMenu : MonoBehaviour
         Layout();
 
         disabledTeleport.Clear();
-        if (inputActions != null)
+        if (blockTeleportWhileOpen && inputActions != null)
             foreach (string n in teleportActions)
             {
                 InputAction a = inputActions.FindAction(n);
@@ -257,7 +278,16 @@ public class PropMenu : MonoBehaviour
             it.rb.interpolation = RigidbodyInterpolation.None;   // so moving the shelf doesn't jitter
             it.rb.linearVelocity = Vector3.zero;
             it.rb.angularVelocity = Vector3.zero;
+            // No collisions while on the shelf: balls spawned next to it, the held prop and the player
+            // pass straight through. Grab and ray queries still see it.
+            it.rb.detectCollisions = false;
         }
+        if (shelfLayer >= 0)
+            foreach (Collider c in go.GetComponentsInChildren<Collider>(true))
+            {
+                it.layers.Add((c.gameObject, c.gameObject.layer));
+                c.gameObject.layer = shelfLayer;
+            }
         if (it.grab != null)
         {
             it.onGrab = args => Take(it);
@@ -278,15 +308,27 @@ public class PropMenu : MonoBehaviour
 
         Vector3 full = prefabs[it.index].transform.localScale;
         go.transform.localScale = full;
-        if (it.grab != null)
-        {
-            it.grab.selectEntered.RemoveListener(it.onGrab);
-            it.grab.SetTargetLocalScale(full);
-        }
         if (it.rb != null)
         {
             it.rb.constraints = it.constraints;
             it.rb.interpolation = it.interpolation;
+            it.rb.detectCollisions = true;
+        }
+
+        // Back to the prefab's own layers. If HeldObjectLayer already moved the colliders to its
+        // "held" layer, tell it the real layer to restore on release instead.
+        foreach ((GameObject cgo, int layer) in it.layers)
+            if (cgo != null && !HeldObjectLayer.UpdateOriginalLayer(cgo, layer)) cgo.layer = layer;
+        it.layers.Clear();
+
+        if (it.grab != null)
+        {
+            it.grab.selectEntered.RemoveListener(it.onGrab);
+            // XRI remembered the shelf as this object's parent when it was grabbed and would put it back
+            // there on release (so it disappeared with the shelf when the menu closed). Never re-parent it.
+            it.grab.retainTransformParent = false;
+            it.grab.SetTargetLocalScale(full);
+            RefreshGrab(it.grab);
         }
 
         // Full size is now the prop's "original" size for the resizer and impact sounds.
@@ -295,6 +337,37 @@ public class PropMenu : MonoBehaviour
 
         refills.Add((it.index, Time.time + refillDelay));
         ItemTaken?.Invoke(go);
+    }
+
+    /// <summary>
+    /// XRI's grab transformers measured the hand-to-object offset while the prop was still shelf-sized
+    /// (they do it the moment it is grabbed, before our listener runs). Left alone, that offset is
+    /// multiplied by the size change, so a prop taken from the shelf hung far from the hand and flew
+    /// further away when resized with the trackpad. Re-run their setup now that it has its real size.
+    /// </summary>
+    private static void RefreshGrab(XRGrabInteractable grab)
+    {
+        if (grab == null || !grab.isSelected) return;
+        foreach (XRBaseGrabTransformer t in grab.GetComponents<XRBaseGrabTransformer>())
+        {
+            if (t == null || !t.enabled) continue;
+            t.OnLink(grab);   // re-captures the starting scale (used for scale limits)
+            t.OnGrab(grab);   // re-captures the grab offset at full size
+        }
+    }
+
+    // Grab interactors must see the shelf layer; teleport rays must not.
+    private void SetUpShelfLayer()
+    {
+        int bit = 1 << shelfLayer;
+        foreach (XRRayInteractor ray in FindObjectsByType<XRRayInteractor>(FindObjectsInactive.Include))
+            if (ray.name.IndexOf(teleportNameContains, StringComparison.OrdinalIgnoreCase) >= 0)
+                ray.raycastMask &= ~bit;
+        foreach (NearFarInteractor nf in FindObjectsByType<NearFarInteractor>(FindObjectsInactive.Include))
+        {
+            if (nf.nearInteractionCaster is SphereInteractionCaster sphere) sphere.physicsLayerMask |= bit;
+            if (nf.farInteractionCaster is CurveInteractionCaster curve) curve.raycastMask |= bit;
+        }
     }
 
     private void UpdateRefills()
@@ -377,6 +450,9 @@ public class PropMenu : MonoBehaviour
         Vector3 wantedPos = head.position + flat * distance + Vector3.up * heightOffset;
         Quaternion wantedRot = Quaternion.LookRotation(flat, Vector3.up);
 
+        if (!snap && snapDistance > 0f && Vector3.Distance(transform.position, wantedPos) > snapDistance)
+            snap = true;   // teleported away from it
+
         if (snap)
         {
             transform.SetPositionAndRotation(wantedPos, wantedRot);
@@ -401,8 +477,11 @@ public class PropMenu : MonoBehaviour
 
     private void UpdateScrollInput()
     {
-        float lx = leftStick != null ? leftStick.ReadValue<Vector2>().x : 0f;
-        float rx = rightStick != null ? rightStick.ReadValue<Vector2>().x : 0f;
+        // Only sideways pushes scroll; a mostly-forward push is a teleport and is left alone.
+        Vector2 l = leftStick != null ? leftStick.ReadValue<Vector2>() : Vector2.zero;
+        Vector2 r = rightStick != null ? rightStick.ReadValue<Vector2>() : Vector2.zero;
+        float lx = Mathf.Abs(l.x) > Mathf.Abs(l.y) ? l.x : 0f;
+        float rx = Mathf.Abs(r.x) > Mathf.Abs(r.y) ? r.x : 0f;
         float x = Mathf.Abs(lx) > Mathf.Abs(rx) ? lx : rx;
         int hand = Mathf.Abs(lx) > Mathf.Abs(rx) ? -1 : 1;
 

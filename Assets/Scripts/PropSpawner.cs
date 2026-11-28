@@ -103,6 +103,10 @@ public class PropSpawner : MonoBehaviour
         if (currentGrab != null)
             currentGrab.selectEntered.AddListener(OnGrabbed);
 
+        // The ball container must be picked up before it can be deleted (tutorial step 1).
+        if (unlockGateWhenGrabbed && !BallSpawnGate.IsUnlocked && current.GetComponent<DeleteProtection>() == null)
+            current.AddComponent<DeleteProtection>().untilBallGateUnlocked = true;
+
         if (refill)
             Refilled?.Invoke(this);
     }

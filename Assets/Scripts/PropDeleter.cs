@@ -139,6 +139,11 @@ public class PropDeleter : MonoBehaviour
                 target = null;
                 report = $"aiming at '{hit.collider.name}' (a door or fixture, can't be deleted)";
             }
+            else if (target != null && target.TryGetComponent(out DeleteProtection protection) && protection.IsProtected)
+            {
+                report = $"aiming at '{target.name}' (protected, can't be deleted yet)";
+                target = null;
+            }
             else report = target != null
                 ? $"aiming at prop '{target.name}'"
                 : $"aiming at '{hit.collider.name}' (not a prop, no XR Grab Interactable)";
